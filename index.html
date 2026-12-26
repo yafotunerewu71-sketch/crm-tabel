@@ -574,7 +574,7 @@
       <div class="logo">CRM</div>
       <div>
         <h1>Табель и выплаты</h1>
-        <div class="sync-pill"><span class="sync-dot local" id="syncDot"></span><span id="syncLabel">Локально</span></div>
+        <div class="sync-pill"><span class="sync-dot local" id="syncDot"></span><span id="syncLabel">Локально</span> · v2</div>
       </div>
     </div>
     <button class="icon-btn" id="openDataBtn" title="Данные и бэкап">⚙️</button>
@@ -714,12 +714,13 @@
   <button class="nav-btn" data-tab="objects"><span class="ico">🏗</span><span>Ставки</span></button>
 </nav>
 
-<!-- Sheet: Add Entry -->
+<!-- Sheet: Add / Edit Entry -->
 <div class="sheet-bg" id="entrySheet">
   <div class="sheet">
     <div class="sheet-grab"></div>
-    <h3>Добавить выход · <span id="entrySheetDate"></span></h3>
+    <h3><span id="entrySheetTitle">Добавить выход</span> · <span id="entrySheetDate"></span></h3>
     <form id="entryForm">
+      <input type="hidden" id="entryId">
       <div class="field">
         <label>Объект / позиция</label>
         <select id="entryObject" required></select>
@@ -731,13 +732,18 @@
       </div>
       <div class="row-2">
         <div class="field">
-          <label>Смен</label>
-          <input type="number" id="entryShifts" step="0.5" min="0.5" value="1">
+          <label>Получаю, ₽</label>
+          <input type="number" id="entryRevenue" min="0" step="100" required>
         </div>
         <div class="field">
-          <label>Комментарий</label>
-          <input type="text" id="entryNote" placeholder="Опционально">
+          <label>Отдаю, ₽</label>
+          <input type="number" id="entryCost" min="0" step="100" required>
         </div>
+      </div>
+      <div class="small muted" id="entryMarginPreview" style="margin:-4px 0 10px;text-align:right;font-weight:700;">Маржа: 0 ₽</div>
+      <div class="field">
+        <label>Комментарий</label>
+        <input type="text" id="entryNote" placeholder="Опционально">
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
         <button type="button" class="btn" data-close="entrySheet">Отмена</button>
@@ -1163,7 +1169,7 @@
     });
 
     document.getElementById("dayKpis").innerHTML = `
-      <div class="kpi pri"><div class="lbl">Получу</div><div class="val num">${money(rev)}</div><div class="sub">${rows.length} чел. · ${numFmt(shifts)} см.</div></div>
+      <div class="kpi pri"><div class="lbl">Получу</div><div class="val num">${money(rev)}</div><div class="sub">${rows.length} чел.</div></div>
       <div class="kpi"><div class="lbl">Отдам</div><div class="val num">${money(cost)}</div></div>
       <div class="kpi pos"><div class="lbl">Маржа</div><div class="val num">${money(margin)}</div></div>
     `;
@@ -1190,11 +1196,7 @@
             </div>
           </div>
           <div class="entry-controls">
-            <div class="stepper">
-              <button type="button" data-dec="${e.id}">−</button>
-              <span class="num">${numFmt(t.shifts)} см.</span>
-              <button type="button" data-inc="${e.id}">+</button>
-            </div>
+            <button type="button" class="chip" style="background:var(--bg);color:var(--text);border:1px solid var(--border)" data-edit-ent="${e.id}">✎ Цена</button>
             <div class="chip-group">
               <button type="button" class="chip ${e.paidWorker ? "yes" : "no"}" data-pw="${e.id}">Работн.: ${e.paidWorker ? "Да" : "Нет"}</button>
               <button type="button" class="chip ${e.paidClient ? "yes" : "no"}" data-pc="${e.id}">Заказч.: ${e.paidClient ? "Да" : "Нет"}</button>
@@ -1216,17 +1218,20 @@
       ent.paidClient = !ent.paidClient;
       haptic("light"); saveState(); renderAll();
     }));
-    list.querySelectorAll("[data-inc]").forEach(el => el.addEventListener("click", () => {
-      const ent = state.entries.find(x => x.id === el.dataset.inc);
+    list.querySelectorAll("[data-edit-ent]").forEach(el => el.addEventListener("click", () => {
+      const ent = state.entries.find(x => x.id === el.dataset.editEnt);
       if (!ent) return;
-      ent.shifts = Math.round(((Number(ent.shifts) || 1) + 0.5) * 10) / 10;
-      haptic("light"); saveState(); renderAll();
-    }));
-    list.querySelectorAll("[data-dec]").forEach(el => el.addEventListener("click", () => {
-      const ent = state.entries.find(x => x.id === el.dataset.dec);
-      if (!ent) return;
-      ent.shifts = Math.max(0.5, Math.round(((Number(ent.shifts) || 1) - 0.5) * 10) / 10);
-      haptic("light"); saveState(); renderAll();
+      const dt = parseISO(ent.date);
+      document.getElementById("entrySheetTitle").textContent = "Изменить выход";
+      document.getElementById("entrySheetDate").textContent = `${dt.getDate()} ${MONTHS_GEN[dt.getMonth()]}`;
+      document.getElementById("entryId").value = ent.id;
+      document.getElementById("entryObject").value = ent.objectId;
+      document.getElementById("entryWorker").value = ent.worker;
+      document.getElementById("entryRevenue").value = ent.revenue;
+      document.getElementById("entryCost").value = ent.cost;
+      document.getElementById("entryNote").value = ent.note || "";
+      updateEntryMarginPreview();
+      openSheet("entrySheet");
     }));
     list.querySelectorAll("[data-del]").forEach(el => el.addEventListener("click", () => {
       askConfirm("Удалить этот выход?", () => {
@@ -1503,12 +1508,35 @@
   document.getElementById("todayBtn").addEventListener("click", () => { haptic("light"); currentDate = todayISO(); renderDaily(); });
   document.getElementById("currentDate").addEventListener("change", e => { if (e.target.value) { currentDate = e.target.value; renderDaily(); } });
 
+  function updateEntryMarginPreview() {
+    const rev = Number(document.getElementById("entryRevenue").value) || 0;
+    const cost = Number(document.getElementById("entryCost").value) || 0;
+    const m = rev - cost;
+    const el = document.getElementById("entryMarginPreview");
+    el.textContent = `Маржа: ${m >= 0 ? "+" : ""}${money(m)}`;
+    el.className = `small ${m >= 0 ? "pos-text" : "neg-text"}`;
+  }
+
+  function fillEntryRatesFromObject() {
+    const obj = getObject(document.getElementById("entryObject").value);
+    if (!obj) return;
+    document.getElementById("entryRevenue").value = Number(obj.revenue) || 0;
+    document.getElementById("entryCost").value = Number(obj.cost) || 0;
+    updateEntryMarginPreview();
+  }
+
+  document.getElementById("entryObject").addEventListener("change", fillEntryRatesFromObject);
+  document.getElementById("entryRevenue").addEventListener("input", updateEntryMarginPreview);
+  document.getElementById("entryCost").addEventListener("input", updateEntryMarginPreview);
+
   document.getElementById("fabAdd").addEventListener("click", () => {
     const dt = parseISO(currentDate);
+    document.getElementById("entrySheetTitle").textContent = "Добавить выход";
     document.getElementById("entrySheetDate").textContent = `${dt.getDate()} ${MONTHS_GEN[dt.getMonth()]}`;
+    document.getElementById("entryId").value = "";
     document.getElementById("entryWorker").value = "";
-    document.getElementById("entryShifts").value = "1";
     document.getElementById("entryNote").value = "";
+    fillEntryRatesFromObject();
     openSheet("entrySheet");
     setTimeout(() => document.getElementById("entryWorker").focus(), 180);
   });
@@ -1518,22 +1546,41 @@
     const obj = getObject(document.getElementById("entryObject").value);
     const worker = document.getElementById("entryWorker").value.trim();
     if (!obj || !worker) return;
+    const editId = document.getElementById("entryId").value;
+    const rev = Number(document.getElementById("entryRevenue").value) || 0;
+    const cost = Number(document.getElementById("entryCost").value) || 0;
+    const note = document.getElementById("entryNote").value.trim();
     ensureWorker(worker);
-    state.entries.push({
-      id: uid("ent"),
-      date: currentDate,
-      objectId: obj.id,
-      objectName: obj.name,
-      clientName: obj.client,
-      worker,
-      shifts: parseFloat(document.getElementById("entryShifts").value) || 1,
-      revenue: Number(obj.revenue) || 0,
-      cost: Number(obj.cost) || 0,
-      paidWorker: false,
-      paidClient: false,
-      note: document.getElementById("entryNote").value.trim(),
-    });
-    haptic("success"); saveState(); closeSheet("entrySheet"); renderAll(); toast(`Добавлен: ${worker}`);
+    if (editId) {
+      const ent = state.entries.find(x => x.id === editId);
+      if (ent) {
+        ent.objectId = obj.id;
+        ent.objectName = obj.name;
+        ent.clientName = obj.client;
+        ent.worker = worker;
+        ent.revenue = rev;
+        ent.cost = cost;
+        ent.note = note;
+      }
+      toast(`Обновлено: ${worker}`);
+    } else {
+      state.entries.push({
+        id: uid("ent"),
+        date: currentDate,
+        objectId: obj.id,
+        objectName: obj.name,
+        clientName: obj.client,
+        worker,
+        shifts: 1,
+        revenue: rev,
+        cost,
+        paidWorker: false,
+        paidClient: false,
+        note,
+      });
+      toast(`Добавлен: ${worker}`);
+    }
+    haptic("success"); saveState(); closeSheet("entrySheet"); renderAll();
   });
 
   document.getElementById("copyPrevBtn").addEventListener("click", () => {
